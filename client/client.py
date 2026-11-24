@@ -2,6 +2,7 @@ import ctypes
 import json
 
 
+
 ws2_32 = ctypes.windll.ws2_32
 
 SERVER_IP = "127.0.0.1"
