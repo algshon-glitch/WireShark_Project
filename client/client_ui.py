@@ -1,41 +1,55 @@
 import sys
-from PySide6.QtWidgets import (QApplication, QMessageBox, QTableWidget, QVBoxLayout, QWidget, QLineEdit, QPushButton, QLabel, QMainWindow, QCheckBox, QHBoxLayout, QFrame, QTextEdit)
-from client import Login_request, Register_request, Change_Password_request, Change_Username_request, Delete_Account_request, Login_asGuest_request
+from PySide6.QtWidgets import (
+    QApplication,
+    QMessageBox,
+    QTableWidget,
+    QTableWidgetItem,
+    QVBoxLayout,
+    QWidget,
+    QLineEdit,
+    QPushButton,
+    QLabel,
+    QMainWindow,
+    QCheckBox,
+    QHBoxLayout,
+    QFrame,
+    QTextEdit,
+)
+from client import (
+    Login_request,
+    Register_request,
+    Change_Password_request,
+    Change_Username_request,
+    Delete_Account_request,
+    Login_asGuest_request,
+)
 from PySide6.QtCore import Qt, QSize
-from PySide6.QtGui import QAction, QIcon
-import sys
-from PySide6.QtWidgets import (QApplication, QMessageBox, QTableWidget, QVBoxLayout, QWidget, QLineEdit, QPushButton, QLabel, QMainWindow, QCheckBox, QHBoxLayout, QFrame, QTextEdit)
-from client import Login_request, Register_request, Change_Password_request, Change_Username_request, Delete_Account_request, Login_asGuest_request
-from PySide6.QtCore import Qt, QSize
-from PySide6.QtGui import QAction, QIcon
+from PySide6.QtGui import QAction, QIcon, QFont
+from Packet import PacketSnifferThread
 
 
+def load_dark_mode():
+    try:
+        with open("settings.txt", "r", encoding="utf-8") as f:
+            return f.read().strip() == "dark"
+    except FileNotFoundError:
+        return False
 
-class CreditsAndLegalWindow(QMainWindow):
+
+class CapturePacketsWindow(QMainWindow):
     def __init__(self):
         super().__init__()
-        self.setWindowTitle("Credits and Legal - Packet Lens")
+        self.setWindowTitle("Capture Packets - Packet Lens")
         self.resize(1200, 700)
         self.app_window = None
         self.settings_window = None
+        self.creditsandlegal_window = None
+        self.sniffer_thread = None
+        self.packets_cache = []
+        self.packet_count = 0
 
-        
-        # בדיקה האם מצב Dark Mode פעיל בקובץ ההגדרות
-        self.is_dark = False
-        try:
-            with open("settings.txt", "r", encoding="utf-8") as f:
-                if f.read().strip() == "dark":
-                    self.is_dark = True
-        except FileNotFoundError:
-            pass
-
-        if self.is_dark:
-            self.setStyleSheet("background-color: #090d16;")
-        else:
-            self.setStyleSheet("background-color: #0f172a;")  
-
-        self.app_window = None  # משתנה למעבר חזרה לחלון הראשי
-        self.settings_window = None
+        self.is_dark = load_dark_mode()
+        self.setStyleSheet("background-color: #090d16;" if self.is_dark else "background-color: #0f172a;")
 
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
@@ -44,7 +58,6 @@ class CreditsAndLegalWindow(QMainWindow):
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(0)
 
-        # 1. תפריט צדדי בעיצוב מודרני (Sidebar)
         self.left_screen = QWidget()
         self.left_screen.setStyleSheet("""
             background-color: #1e1b4b;
@@ -55,8 +68,8 @@ class CreditsAndLegalWindow(QMainWindow):
         left_layout.setSpacing(15)
 
         menu_label = QLabel("Main Menu")
-        menu_label.setStyleSheet("font-size: 24px; color: #ffffff; background: transparent; font-weight: bold;")  
-        menu_label.setAlignment(Qt.AlignLeft | Qt.AlignTop) 
+        menu_label.setStyleSheet("font-size: 24px; color: #ffffff; background: transparent; font-weight: bold;")
+        menu_label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         left_layout.addWidget(menu_label)
 
         separator_menu = QFrame()
@@ -64,7 +77,307 @@ class CreditsAndLegalWindow(QMainWindow):
         separator_menu.setStyleSheet("background-color: #312e81; max-height: 1px;")
         left_layout.addWidget(separator_menu)
 
-        # כפתור Home שחוזר חזרה לחלון הראשי
+        nav_btn_style = """
+            QPushButton {
+                background-color: #3730a3;
+                color: white;
+                font-size: 16px;
+                font-weight: bold;
+                border-radius: 10px;
+                padding: 12px;
+                text-align: left;
+            }
+            QPushButton:hover {
+                background-color: #4338ca;
+            }
+        """
+
+        home_button = QPushButton("  Home")
+        home_button.setIcon(QIcon("home-icon.png"))
+        home_button.setIconSize(QSize(22, 22))
+        home_button.setStyleSheet(nav_btn_style)
+        home_button.clicked.connect(self.show_app_window)
+        left_layout.addWidget(home_button)
+
+        settings_button = QPushButton("  Settings")
+        settings_button.setIcon(QIcon("control.png"))
+        settings_button.setIconSize(QSize(22, 22))
+        settings_button.setStyleSheet(nav_btn_style)
+        settings_button.clicked.connect(self.show_settings_window)
+        left_layout.addWidget(settings_button)
+
+        scan_button = QPushButton("  Capture packets")
+        scan_button.setIcon(QIcon("magnifier.png"))
+        scan_button.setIconSize(QSize(22, 22))
+        scan_button.setStyleSheet(nav_btn_style)
+        left_layout.addWidget(scan_button)
+
+        history_button = QPushButton("  Saved captures")
+        history_button.setIcon(QIcon("save-instagram.png"))
+        history_button.setIconSize(QSize(22, 22))
+        history_button.setStyleSheet(nav_btn_style)
+        left_layout.addWidget(history_button)
+
+        graph_button = QPushButton("  Graphs")
+        graph_button.setIcon(QIcon("chart.png"))
+        graph_button.setIconSize(QSize(22, 22))
+        graph_button.setStyleSheet(nav_btn_style)
+        left_layout.addWidget(graph_button)
+
+        Credits_Legal_button = QPushButton("  Credits and Legal")
+        Credits_Legal_button.setIcon(QIcon("copyright.png"))
+        Credits_Legal_button.setIconSize(QSize(22, 22))
+        Credits_Legal_button.setStyleSheet(nav_btn_style)
+        Credits_Legal_button.clicked.connect(self.show_creditsandlegal_window)
+        left_layout.addWidget(Credits_Legal_button)
+
+        left_layout.addStretch(6)
+
+        self.right_screen = QWidget()
+        self.right_screen.setStyleSheet("background-color: #090d16;" if self.is_dark else "background-color: #f8fafc;")
+        right_layout = QVBoxLayout(self.right_screen)
+        right_layout.setContentsMargins(35, 30, 35, 30)
+        right_layout.setSpacing(15)
+
+        title_label = QLabel("Capture Packets")
+        title_label.setStyleSheet(
+            f"color: {'#f8fafc' if self.is_dark else '#0f172a'}; font-size: 32px; font-weight: bold; background: transparent;"
+        )
+        right_layout.addWidget(title_label)
+
+        controls_card = QFrame()
+        card_bg = "#1e1b4b" if self.is_dark else "#ffffff"
+        card_border = "#312e81" if self.is_dark else "#e2e8f0"
+        controls_card.setStyleSheet(f"background-color: {card_bg}; border-radius: 12px; border: 1px solid {card_border};")
+        controls_layout = QHBoxLayout(controls_card)
+        controls_layout.setContentsMargins(20, 14, 20, 14)
+        controls_layout.setSpacing(12)
+
+        self.start_btn = QPushButton("Start Capture")
+        self.start_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #16a34a;
+                color: white;
+                font-size: 14px;
+                font-weight: bold;
+                padding: 10px 18px;
+                border-radius: 8px;
+            }
+            QPushButton:hover {
+                background-color: #15803d;
+            }
+            QPushButton:disabled {
+                background-color: #475569;
+            }
+        """)
+        self.start_btn.clicked.connect(self.start_capture)
+        controls_layout.addWidget(self.start_btn)
+
+        self.stop_btn = QPushButton("Stop Capture")
+        self.stop_btn.setEnabled(False)
+        self.stop_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #dc2626;
+                color: white;
+                font-size: 14px;
+                font-weight: bold;
+                padding: 10px 18px;
+                border-radius: 8px;
+            }
+            QPushButton:hover {
+                background-color: #b91c1c;
+            }
+            QPushButton:disabled {
+                background-color: #475569;
+            }
+        """)
+        self.stop_btn.clicked.connect(self.stop_capture)
+        controls_layout.addWidget(self.stop_btn)
+
+        self.clear_btn = QPushButton("Clear")
+        self.clear_btn.setStyleSheet("""
+            QPushButton {
+                background-color: #3730a3;
+                color: white;
+                font-size: 14px;
+                font-weight: bold;
+                padding: 10px 18px;
+                border-radius: 8px;
+            }
+            QPushButton:hover {
+                background-color: #4338ca;
+            }
+        """)
+        self.clear_btn.clicked.connect(self.clear_packets)
+        controls_layout.addWidget(self.clear_btn)
+
+        self.status_label = QLabel("Status: Idle | Packets: 0")
+        self.status_label.setStyleSheet(
+            f"color: {'#cbd5e1' if self.is_dark else '#334155'}; font-size: 14px; font-weight: bold; background: transparent;"
+        )
+        controls_layout.addStretch(1)
+        controls_layout.addWidget(self.status_label)
+
+        right_layout.addWidget(controls_card)
+
+        self.packet_table = QTableWidget(0, 7)
+        self.packet_table.setHorizontalHeaderLabels(["#", "Time", "Source", "Destination", "Protocol", "Length", "Info"])
+        self.packet_table.setSelectionBehavior(QTableWidget.SelectRows)
+        self.packet_table.setSelectionMode(QTableWidget.SingleSelection)
+        self.packet_table.setStyleSheet(
+            f"background-color: {card_bg}; color: {'#f8fafc' if self.is_dark else '#0f172a'}; "
+            f"border: 1px solid {card_border}; border-radius: 8px; gridline-color: {card_border};"
+        )
+        self.packet_table.itemSelectionChanged.connect(self.on_packet_selected)
+        right_layout.addWidget(self.packet_table, 3)
+
+        self.payload_box = QTextEdit()
+        self.payload_box.setReadOnly(True)
+        self.payload_box.setFont(QFont("Consolas", 10))
+        self.payload_box.setPlaceholderText("Select a packet row above to inspect Raw Hex and ASCII payload...")
+        self.payload_box.setStyleSheet(
+            f"background-color: {card_bg}; color: {'#e2e8f0' if self.is_dark else '#1e293b'}; "
+            f"border: 1px solid {card_border}; border-radius: 8px; padding: 10px;"
+        )
+        right_layout.addWidget(self.payload_box, 1)
+
+        main_layout.addWidget(self.left_screen, 2)
+        main_layout.addWidget(self.right_screen, 9)
+
+    def start_capture(self):
+        if self.sniffer_thread and getattr(self.sniffer_thread, "_running", False):
+            return
+        self.sniffer_thread = PacketSnifferThread(iface="Wi-Fi 3")
+        self.sniffer_thread.packet_captured.connect(self.on_packet_captured)
+        self.sniffer_thread.start()
+        self.start_btn.setEnabled(False)
+        self.stop_btn.setEnabled(True)
+        self.update_status("Capturing")
+
+    def stop_capture(self):
+        if self.sniffer_thread:
+            self.sniffer_thread.stop()
+        self.start_btn.setEnabled(True)
+        self.stop_btn.setEnabled(False)
+        self.update_status("Stopped")
+
+    def clear_packets(self):
+        self.packet_table.setRowCount(0)
+        self.packets_cache.clear()
+        self.packet_count = 0
+        self.payload_box.clear()
+        is_capturing = bool(self.sniffer_thread and getattr(self.sniffer_thread, "_running", False))
+        state = "Capturing" if is_capturing else "Idle"
+        self.update_status(state)
+    def update_status(self, state):
+        self.status_label.setText(f"Status: {state} | Packets: {self.packet_count}")
+
+    def on_packet_captured(self, data):
+        self.packet_count += 1
+        self.packets_cache.append(data)
+
+        row = self.packet_table.rowCount()
+        self.packet_table.insertRow(row)
+
+        info_parts = [p for p in [data.get("details", ""), f"dns={data['dns_name']}" if data.get("dns_name") else ""] if p]
+        info_text = " | ".join(info_parts)
+
+        values = [
+            str(self.packet_count),
+            data.get("time", ""),
+            data.get("src_ip", ""),
+            data.get("dst_ip", ""),
+            data.get("proto", ""),
+            str(data.get("length", 0)),
+            info_text,
+        ]
+
+        for col, val in enumerate(values):
+            item = QTableWidgetItem(val)
+            item.setFlags(item.flags() & ~Qt.ItemIsEditable)
+            self.packet_table.setItem(row, col, item)
+
+        self.update_status("Capturing")
+
+    def on_packet_selected(self):
+        selected = self.packet_table.selectedItems()
+        if not selected:
+            return
+        row = selected[0].row()
+        if 0 <= row < len(self.packets_cache):
+            pkt = self.packets_cache[row]
+            hex_text = pkt.get("hex_payload") or "(No Raw payload)"
+            ascii_text = pkt.get("ascii_payload") or "(No Raw payload)"
+            self.payload_box.setPlainText(f"HEX:\n{hex_text}\n\nASCII:\n{ascii_text}")
+
+    def show_app_window(self):
+        self.stop_capture()
+        if self.app_window is None:
+            self.app_window = AppWindow()
+        self.app_window.show()
+        self.hide()
+
+    def show_settings_window(self):
+        self.stop_capture()
+        if self.settings_window is None:
+            self.settings_window = SettingsWindow()
+        self.settings_window.show()
+        self.hide()
+
+    def show_creditsandlegal_window(self):
+        self.stop_capture()
+        if self.creditsandlegal_window is None:
+            self.creditsandlegal_window = CreditsAndLegalWindow()
+        self.creditsandlegal_window.show()
+        self.hide()
+
+    def closeEvent(self, event):
+        self.stop_capture()
+        super().closeEvent(event)
+
+
+class CreditsAndLegalWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle("Credits and Legal - Packet Lens")
+        self.resize(1200, 700)
+        self.app_window = None
+        self.settings_window = None
+        self.capture_window = None
+
+        self.is_dark = load_dark_mode()
+
+        if self.is_dark:
+            self.setStyleSheet("background-color: #090d16;")
+        else:
+            self.setStyleSheet("background-color: #0f172a;")
+
+        central_widget = QWidget()
+        self.setCentralWidget(central_widget)
+
+        main_layout = QHBoxLayout(central_widget)
+        main_layout.setContentsMargins(0, 0, 0, 0)
+        main_layout.setSpacing(0)
+
+        self.left_screen = QWidget()
+        self.left_screen.setStyleSheet("""
+            background-color: #1e1b4b;
+            border-right: 1px solid #312e81;
+        """)
+        left_layout = QVBoxLayout(self.left_screen)
+        left_layout.setContentsMargins(20, 30, 20, 20)
+        left_layout.setSpacing(15)
+
+        menu_label = QLabel("Main Menu")
+        menu_label.setStyleSheet("font-size: 24px; color: #ffffff; background: transparent; font-weight: bold;")
+        menu_label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
+        left_layout.addWidget(menu_label)
+
+        separator_menu = QFrame()
+        separator_menu.setFrameShape(QFrame.HLine)
+        separator_menu.setStyleSheet("background-color: #312e81; max-height: 1px;")
+        left_layout.addWidget(separator_menu)
+
         home_button = QPushButton("  Home")
         home_button.setIcon(QIcon("home-icon.png"))
         home_button.setIconSize(QSize(22, 22))
@@ -83,7 +396,7 @@ class CreditsAndLegalWindow(QMainWindow):
             }
         """)
         left_layout.addWidget(home_button)
-        home_button.clicked.connect(self.show_app_window)  
+        home_button.clicked.connect(self.show_app_window)
 
         settings_button = QPushButton("  Settings")
         settings_button.setIcon(QIcon("control.png"))
@@ -123,6 +436,7 @@ class CreditsAndLegalWindow(QMainWindow):
               }
         """)
         left_layout.addWidget(scan_button)
+        scan_button.clicked.connect(self.show_capture_window)
 
         history_button = QPushButton("  Saved captures")
         history_button.setIcon(QIcon("save-instagram.png"))
@@ -179,28 +493,29 @@ class CreditsAndLegalWindow(QMainWindow):
                background-color: #4338ca;
             }
         """)
-        left_layout.addWidget(Credits_Legal_button)   
+        left_layout.addWidget(Credits_Legal_button)
 
         left_layout.addStretch(6)
 
-        # 2. המסך המרכזי של קרדיטים ומידע משפטי
         self.right_screen = QWidget()
         self.right_screen.setStyleSheet("background-color: #090d16;" if self.is_dark else "background-color: #f8fafc;")
-        
+
         right_layout = QVBoxLayout(self.right_screen)
         right_layout.setContentsMargins(40, 40, 40, 40)
         right_layout.setSpacing(20)
 
-        # כותרת ראשית
         title_label = QLabel("Credits & Legal Information")
         title_label.setStyleSheet("color: #f8fafc;" if self.is_dark else "color: #0f172a;")
         title_label.setStyleSheet(title_label.styleSheet() + " font-size: 36px; font-weight: bold; background: transparent;")
         title_label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         right_layout.addWidget(title_label)
 
-        # כרטיס קרדיטים (Developer & Project Credits)
         credits_card = QFrame()
-        credits_card.setStyleSheet("background-color: #1e1b4b; border-radius: 12px; border: 1px solid #312e81;" if self.is_dark else "background-color: #ffffff; border-radius: 12px; border: 1px solid #e2e8f0;")
+        credits_card.setStyleSheet(
+            "background-color: #1e1b4b; border-radius: 12px; border: 1px solid #312e81;"
+            if self.is_dark
+            else "background-color: #ffffff; border-radius: 12px; border: 1px solid #e2e8f0;"
+        )
         credits_layout = QVBoxLayout(credits_card)
         credits_layout.setContentsMargins(25, 20, 25, 20)
         credits_layout.setSpacing(10)
@@ -210,17 +525,23 @@ class CreditsAndLegalWindow(QMainWindow):
         credits_title.setStyleSheet(credits_title.styleSheet() + " font-size: 18px; font-weight: bold; background: transparent;")
         credits_layout.addWidget(credits_title)
 
-        credits_text = QLabel("• Lead Developer & Architect: Shon Algazin\n• Institution: Holtz High School (Cyber Track / Air Force Program)\n• Project Name: PacketLens (Advanced Network Packet Analyzer)\n• Core Technologies: Python, PySide6, Scapy, MongoDB (NoSQL)")
+        credits_text = QLabel(
+            "• Lead Developer & Architect: Shon Algazin\n"
+            "• Institution: Holtz High School (Cyber Track / Air Force Program)\n"
+            "• Project Name: PacketLens (Advanced Network Packet Analyzer)\n"
+            "• Core Technologies: Python, PySide6, Scapy, MongoDB (NoSQL)"
+        )
         credits_text.setStyleSheet("color: #94a3b8;" if self.is_dark else "color: #475569;")
         credits_text.setStyleSheet(credits_text.styleSheet() + " font-size: 14px; background: transparent; line-height: 1.5;")
         credits_layout.addWidget(credits_text)
         right_layout.addWidget(credits_card)
 
-
-
-        # כרטיס תנאים משפטיים והצהרת שימוש (Legal Notice & Disclaimer)
         legal_card = QFrame()
-        legal_card.setStyleSheet("background-color: #1e1b4b; border-radius: 12px; border: 1px solid #312e81;" if self.is_dark else "background-color: #ffffff; border-radius: 12px; border: 1px solid #e2e8f0;")
+        legal_card.setStyleSheet(
+            "background-color: #1e1b4b; border-radius: 12px; border: 1px solid #312e81;"
+            if self.is_dark
+            else "background-color: #ffffff; border-radius: 12px; border: 1px solid #e2e8f0;"
+        )
         legal_layout = QVBoxLayout(legal_card)
         legal_layout.setContentsMargins(25, 20, 25, 20)
         legal_layout.setSpacing(10)
@@ -230,14 +551,22 @@ class CreditsAndLegalWindow(QMainWindow):
         legal_title.setStyleSheet(legal_title.styleSheet() + " font-size: 18px; font-weight: bold; background: transparent;")
         legal_layout.addWidget(legal_title)
 
-        legal_text = QLabel("• Ethical Use Policy: PacketLens is designed strictly for educational purposes, network diagnostics, and authorized cybersecurity research.\n• Authorization Warning: Capturing network traffic on networks or devices without explicit prior permission from the system owner is strictly prohibited and may violate local or \n international laws.\n• Liability: The developer (Shon Algazin) assumes no liability for any misuse, damage, or legal consequences resulting from the improper use of this software.")
+        legal_text = QLabel(
+            "• Ethical Use Policy: PacketLens is designed strictly for educational purposes, network diagnostics, and authorized cybersecurity research.\n"
+            "• Authorization Warning: Capturing network traffic on networks or devices without explicit prior permission from the system owner is strictly prohibited and may violate local or \n international laws.\n"
+            "• Liability: The developer (Shon Algazin) assumes no liability for any misuse, damage, or legal consequences resulting from the improper use of this software."
+        )
         legal_text.setStyleSheet("color: #94a3b8;" if self.is_dark else "color: #475569;")
         legal_text.setStyleSheet(legal_text.styleSheet() + " font-size: 14px; background: transparent; line-height: 1.5;")
         legal_layout.addWidget(legal_text)
         right_layout.addWidget(legal_card)
 
         termsofuse_card = QFrame()
-        termsofuse_card.setStyleSheet("background-color: #1e1b4b; border-radius: 12px; border: 1px solid #312e81;" if self.is_dark else "background-color: #ffffff; border-radius: 12px; border: 1px solid #e2e8f0;")
+        termsofuse_card.setStyleSheet(
+            "background-color: #1e1b4b; border-radius: 12px; border: 1px solid #312e81;"
+            if self.is_dark
+            else "background-color: #ffffff; border-radius: 12px; border: 1px solid #e2e8f0;"
+        )
         termsofuse_layout = QVBoxLayout(termsofuse_card)
         termsofuse_layout.setContentsMargins(25, 20, 25, 20)
         termsofuse_layout.setSpacing(10)
@@ -247,7 +576,12 @@ class CreditsAndLegalWindow(QMainWindow):
         termsofuse_title.setStyleSheet(termsofuse_title.styleSheet() + " font-size: 18px; font-weight: bold; background: transparent;")
         termsofuse_layout.addWidget(termsofuse_title)
 
-        termsofuse_text = QLabel("• Acceptance of Terms: By using PacketLens, you agree to be bound by these terms and all applicable laws and regulations.\n• Modification of Terms: The developer (Shon Algazin) reserves the right to modify these terms at any time without prior notice.\n • Prohibited Activities: Users are strictly prohibited from using PacketLens for any illegal activities, including but not limited to unauthorized network intrusion, data theft, or any form of cybercrime.\n • User Responsibility: Users are solely responsible for ensuring that their use of PacketLens complies with all applicable laws and regulations in their jurisdiction.")
+        termsofuse_text = QLabel(
+            "• Acceptance of Terms: By using PacketLens, you agree to be bound by these terms and all applicable laws and regulations.\n"
+            "• Modification of Terms: The developer (Shon Algazin) reserves the right to modify these terms at any time without prior notice.\n"
+            " • Prohibited Activities: Users are strictly prohibited from using PacketLens for any illegal activities, including but not limited to unauthorized network intrusion, data theft, or any form of cybercrime.\n"
+            " • User Responsibility: Users are solely responsible for ensuring that their use of PacketLens complies with all applicable laws and regulations in their jurisdiction."
+        )
         termsofuse_text.setStyleSheet("color: #94a3b8;" if self.is_dark else "color: #475569;")
         termsofuse_text.setStyleSheet(termsofuse_text.styleSheet() + " font-size: 14px; background: transparent; line-height: 1.5;")
         termsofuse_layout.addWidget(termsofuse_text)
@@ -255,7 +589,6 @@ class CreditsAndLegalWindow(QMainWindow):
 
         right_layout.addStretch(1)
 
-        # הוספת התפריט והמסך המרכזי לפריסה הראשית
         main_layout.addWidget(self.left_screen, 2)
         main_layout.addWidget(self.right_screen, 9)
 
@@ -270,7 +603,12 @@ class CreditsAndLegalWindow(QMainWindow):
             self.settings_window = SettingsWindow()
         self.settings_window.show()
         self.hide()
-        
+
+    def show_capture_window(self):
+        if self.capture_window is None:
+            self.capture_window = CapturePacketsWindow()
+        self.capture_window.show()
+        self.hide()
 
 
 class SettingsWindow(QMainWindow):
@@ -278,22 +616,16 @@ class SettingsWindow(QMainWindow):
         super().__init__()
         self.setWindowTitle("Settings - Packet Lens")
         self.resize(1200, 700)
-        self.creditsandlegal_window = None  
-        self.app_window = None  
-        
-        # בדיקה מוקדמת של קובץ ההגדרות כדי לקבוע את צבע הרקע הראשוני של החלון
-        self.is_dark = False
-        try:
-            with open("settings.txt", "r", encoding="utf-8") as f:
-                if f.read().strip() == "dark":
-                    self.is_dark = True
-        except FileNotFoundError:
-            pass
+        self.creditsandlegal_window = None
+        self.app_window = None
+        self.capture_window = None
+
+        self.is_dark = load_dark_mode()
 
         if self.is_dark:
             self.setStyleSheet("background-color: #090d16;")
         else:
-            self.setStyleSheet("background-color: #0f172a;")  
+            self.setStyleSheet("background-color: #0f172a;")
 
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
@@ -302,7 +634,6 @@ class SettingsWindow(QMainWindow):
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(0)
 
-        # 1. תפריט צדדי בעיצוב מודרני (Sidebar)
         self.left_screen = QWidget()
         self.left_screen.setStyleSheet("""
             background-color: #1e1b4b;
@@ -313,8 +644,8 @@ class SettingsWindow(QMainWindow):
         left_layout.setSpacing(15)
 
         menu_label = QLabel("Main Menu")
-        menu_label.setStyleSheet("font-size: 24px; color: #ffffff; background: transparent; font-weight: bold;")  
-        menu_label.setAlignment(Qt.AlignLeft | Qt.AlignTop) 
+        menu_label.setStyleSheet("font-size: 24px; color: #ffffff; background: transparent; font-weight: bold;")
+        menu_label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         left_layout.addWidget(menu_label)
 
         separator_menu = QFrame()
@@ -322,7 +653,6 @@ class SettingsWindow(QMainWindow):
         separator_menu.setStyleSheet("background-color: #312e81; max-height: 1px;")
         left_layout.addWidget(separator_menu)
 
-        # כפתור Home שחוזר חזרה לחלון הראשי
         home_button = QPushButton("  Home")
         home_button.setIcon(QIcon("home-icon.png"))
         home_button.setIconSize(QSize(22, 22))
@@ -341,7 +671,7 @@ class SettingsWindow(QMainWindow):
             }
         """)
         left_layout.addWidget(home_button)
-        home_button.clicked.connect(self.show_app_window)  
+        home_button.clicked.connect(self.show_app_window)
 
         settings_button = QPushButton("  Settings")
         settings_button.setIcon(QIcon("control.png"))
@@ -380,6 +710,7 @@ class SettingsWindow(QMainWindow):
               }
         """)
         left_layout.addWidget(scan_button)
+        scan_button.clicked.connect(self.show_capture_window)
 
         history_button = QPushButton("  Saved captures")
         history_button.setIcon(QIcon("save-instagram.png"))
@@ -436,25 +767,22 @@ class SettingsWindow(QMainWindow):
                background-color: #4338ca;
             }
         """)
-        left_layout.addWidget(Credits_Legal_button)   
+        left_layout.addWidget(Credits_Legal_button)
         Credits_Legal_button.clicked.connect(self.show_creditsandlegal_window)
 
         left_layout.addStretch(6)
 
-        # 2. המסך המרכזי של ההגדרות
         self.right_screen = QWidget()
         self.right_screen.setStyleSheet("background-color: #090d16;" if self.is_dark else "background-color: #f8fafc;")
-        
+
         self.right_layout = QVBoxLayout(self.right_screen)
         self.right_layout.setContentsMargins(40, 40, 40, 40)
         self.right_layout.setSpacing(20)
 
-        # כותרת ראשית
         self.title_label = QLabel("Settings & Preferences")
         self.title_label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         self.right_layout.addWidget(self.title_label)
 
-        # ---- כרטיס עיצוב וממשק (Theme Settings) ----
         self.theme_card = QFrame()
         theme_layout = QVBoxLayout(self.theme_card)
         theme_layout.setContentsMargins(25, 20, 25, 20)
@@ -464,13 +792,12 @@ class SettingsWindow(QMainWindow):
         theme_layout.addWidget(self.theme_title)
 
         self.dark_mode_checkbox = QCheckBox("Enable Dark Mode (Dark background for dashboard & windows)")
-        self.dark_mode_checkbox.setChecked(self.is_dark) 
+        self.dark_mode_checkbox.setChecked(self.is_dark)
         self.dark_mode_checkbox.stateChanged.connect(self.toggle_dark_mode)
         theme_layout.addWidget(self.dark_mode_checkbox)
 
         self.right_layout.addWidget(self.theme_card)
 
-        # ---- כרטיס התראות ואבטחה (Security & Alerts) ----
         self.security_card = QFrame()
         security_layout = QVBoxLayout(self.security_card)
         security_layout.setContentsMargins(25, 20, 25, 20)
@@ -484,7 +811,6 @@ class SettingsWindow(QMainWindow):
 
         self.right_layout.addWidget(self.security_card)
 
-        # ---- כרטיס מידע על המערכת (About) ----
         self.about_card = QFrame()
         about_layout = QVBoxLayout(self.about_card)
         about_layout.setContentsMargins(25, 20, 25, 20)
@@ -500,17 +826,14 @@ class SettingsWindow(QMainWindow):
 
         self.right_layout.addStretch(1)
 
-        # הפעלת העיצוב הראשוני בהתאם למשתנה
         self.apply_theme_styles(self.is_dark)
 
-        # הוספת התפריט והמסך המרכזי לפריסה הראשית
         main_layout.addWidget(self.left_screen, 2)
         main_layout.addWidget(self.right_screen, 9)
 
     def toggle_dark_mode(self):
-        """מעדכן את העיצוב ושומר את הבחירה בקובץ settings.txt"""
         is_dark = self.dark_mode_checkbox.isChecked()
-        
+
         try:
             with open("settings.txt", "w", encoding="utf-8") as f:
                 f.write("dark" if is_dark else "light")
@@ -520,38 +843,37 @@ class SettingsWindow(QMainWindow):
         self.apply_theme_styles(is_dark)
 
     def apply_theme_styles(self, is_dark):
-        """פונקציה המרכזת את עיצוב הצבעים והטקסטים לכל מצב"""
         if is_dark:
             self.setStyleSheet("background-color: #090d16;")
             self.right_screen.setStyleSheet("background-color: #090d16;")
-            
+
             card_style = "background-color: #1e1b4b; border-radius: 12px; border: 1px solid #312e81;"
             self.theme_card.setStyleSheet(card_style)
             self.security_card.setStyleSheet(card_style)
             self.about_card.setStyleSheet(card_style)
-            
+
             self.title_label.setStyleSheet("color: #f8fafc; font-size: 36px; font-weight: bold; background: transparent;")
             self.theme_title.setStyleSheet("color: #ffffff; font-size: 18px; font-weight: bold; background: transparent;")
             self.security_title.setStyleSheet("color: #ffffff; font-size: 18px; font-weight: bold; background: transparent;")
             self.about_title.setStyleSheet("color: #ffffff; font-size: 18px; font-weight: bold; background: transparent;")
-            
+
             self.dark_mode_checkbox.setStyleSheet("color: #cbd5e1; font-size: 14px; background: transparent;")
             self.alert_checkbox.setStyleSheet("color: #4ade80; font-size: 14px; font-weight: bold; background: transparent;")
             self.version_label.setStyleSheet("color: #94a3b8; font-size: 14px; background: transparent; line-height: 1.4;")
         else:
             self.setStyleSheet("background-color: #0f172a;")
             self.right_screen.setStyleSheet("background-color: #f8fafc;")
-            
+
             card_style = "background-color: #ffffff; border-radius: 12px; border: 1px solid #e2e8f0;"
             self.theme_card.setStyleSheet(card_style)
             self.security_card.setStyleSheet(card_style)
             self.about_card.setStyleSheet(card_style)
-            
+
             self.title_label.setStyleSheet("color: #0f172a; font-size: 36px; font-weight: bold; background: transparent;")
             self.theme_title.setStyleSheet("color: #1e293b; font-size: 18px; font-weight: bold; background: transparent;")
             self.security_title.setStyleSheet("color: #1e293b; font-size: 18px; font-weight: bold; background: transparent;")
             self.about_title.setStyleSheet("color: #1e293b; font-size: 18px; font-weight: bold; background: transparent;")
-            
+
             self.dark_mode_checkbox.setStyleSheet("color: #475569; font-size: 14px; background: transparent;")
             self.alert_checkbox.setStyleSheet("color: #15803d; font-size: 14px; font-weight: bold; background: transparent;")
             self.version_label.setStyleSheet("color: #64748b; font-size: 14px; background: transparent; line-height: 1.4;")
@@ -566,7 +888,13 @@ class SettingsWindow(QMainWindow):
         if self.creditsandlegal_window is None:
             self.creditsandlegal_window = CreditsAndLegalWindow()
         self.creditsandlegal_window.show()
-        self.hide()    
+        self.hide()
+
+    def show_capture_window(self):
+        if self.capture_window is None:
+            self.capture_window = CapturePacketsWindow()
+        self.capture_window.show()
+        self.hide()
 
 
 class AppWindow(QMainWindow):
@@ -576,19 +904,14 @@ class AppWindow(QMainWindow):
         self.resize(1200, 700)
         self.settings_window = None
         self.creditsandlegal_window = None
-        
-        is_dark = False
-        try:
-            with open("settings.txt", "r", encoding="utf-8") as f:
-                if f.read().strip() == "dark":
-                    is_dark = True
-        except FileNotFoundError:
-            pass
+        self.capture_window = None
+
+        is_dark = load_dark_mode()
 
         if is_dark:
             self.setStyleSheet("background-color: #090d16;")
         else:
-            self.setStyleSheet("background-color: #0f172a;")  
+            self.setStyleSheet("background-color: #0f172a;")
 
         central_widget = QWidget()
         self.setCentralWidget(central_widget)
@@ -597,7 +920,6 @@ class AppWindow(QMainWindow):
         main_layout.setContentsMargins(0, 0, 0, 0)
         main_layout.setSpacing(0)
 
-        # 1. תפריט צדדי בעיצוב מודרני (Sidebar)
         self.left_screen = QWidget()
         self.left_screen.setStyleSheet("""
             background-color: #1e1b4b;
@@ -608,8 +930,8 @@ class AppWindow(QMainWindow):
         left_layout.setSpacing(15)
 
         menu_label = QLabel("Main Menu")
-        menu_label.setStyleSheet("font-size: 24px; color: #ffffff; background: transparent; font-weight: bold;")  
-        menu_label.setAlignment(Qt.AlignLeft | Qt.AlignTop) 
+        menu_label.setStyleSheet("font-size: 24px; color: #ffffff; background: transparent; font-weight: bold;")
+        menu_label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
         left_layout.addWidget(menu_label)
 
         separator_menu = QFrame()
@@ -674,6 +996,7 @@ class AppWindow(QMainWindow):
                   }
                   """)
         left_layout.addWidget(scan_button)
+        scan_button.clicked.connect(self.show_capture_window)
 
         history_button = QPushButton("  Saved captures")
         history_button.setIcon(QIcon("save-instagram.png"))
@@ -735,7 +1058,6 @@ class AppWindow(QMainWindow):
 
         left_layout.addStretch(6)
 
-        # 2. המסך המרכזי (Dashboard)
         self.right_screen = QWidget()
         if is_dark:
             self.right_screen.setStyleSheet("background-color: #090d16;")
@@ -743,7 +1065,7 @@ class AppWindow(QMainWindow):
             self.right_screen.setStyleSheet("background-color: #f8fafc;")
 
         right_layout = QVBoxLayout(self.right_screen)
-        right_layout.setContentsMargins(40, 40, 40, 40) 
+        right_layout.setContentsMargins(40, 40, 40, 40)
         right_layout.setSpacing(20)
 
         title_label = QLabel("Welcome to PacketLens")
@@ -773,285 +1095,46 @@ class AppWindow(QMainWindow):
                     info_card.setStyleSheet("background-color: #1e1b4b; border-radius: 12px; border: 1px solid #312e81;")
                 else:
                     info_card.setStyleSheet("background-color: #ffffff; border-radius: 12px; border: 1px solid #e2e8f0;")
-                
+
                 card_layout = QVBoxLayout(info_card)
                 card_layout.setContentsMargins(25, 25, 25, 25)
                 card_layout.setSpacing(10)
 
-                labelinfo = QLabel("PacketLens is a powerful network analysis tool that allows you to capture, analyze, and visualize network traffic in real-time. With PacketLens, you can gain deep insights into your network's performance, troubleshoot issues, and ensure the security of your data.")
+                labelinfo = QLabel(
+                    "PacketLens is a powerful network analysis tool that allows you to capture, analyze, and visualize network traffic in real-time. "
+                    "With PacketLens, you can gain deep insights into your network's performance, troubleshoot issues, and ensure the security of your data."
+                )
                 if is_dark:
                     labelinfo.setStyleSheet("color: #94a3b8; font-size: 15px; background: transparent; line-height: 1.4;")
                 else:
                     labelinfo.setStyleSheet("color: #475569; font-size: 15px; background: transparent; line-height: 1.4;")
                 labelinfo.setWordWrap(True)
                 card_layout.addWidget(labelinfo)
+
                 right_layout.addWidget(info_card)
 
-        except Exception as e:
-            print(f"Error reading id.txt: {e}")
-
-        right_layout.addStretch(1)
-        main_layout.addWidget(self.left_screen, 2)
-        main_layout.addWidget(self.right_screen, 9)
-
-    def show_settings_window(self):
-        if self.settings_window is None:
-            self.settings_window = SettingsWindow()
-        self.settings_window.show()
-        self.hide()
-
-    def show_creditsandlegal_window(self):
-        if self.creditsandlegal_window is None:
-            self.creditsandlegal_window = CreditsAndLegalWindow()
-        self.creditsandlegal_window.show()
-        self.hide()
-
-
-class AppWindow(QMainWindow):
-    def __init__(self):
-        super().__init__()
-        self.setWindowTitle("Packet Lens")
-        self.resize(1200, 700)
-        self.settings_window = None
-        self.creditsandlegal_window = None
-        
-        # בדיקה האם מצב Dark Mode פעיל בקובץ ההגדרות
-        is_dark = False
-        try:
-            with open("settings.txt", "r", encoding="utf-8") as f:
-                if f.read().strip() == "dark":
-                    is_dark = True
-        except FileNotFoundError:
-            pass
-
-        if is_dark:
-            self.setStyleSheet("background-color: #090d16;")
-        else:
-            self.setStyleSheet("background-color: #0f172a;")  
-
-        central_widget = QWidget()
-        self.setCentralWidget(central_widget)
-
-        main_layout = QHBoxLayout(central_widget)
-        main_layout.setContentsMargins(0, 0, 0, 0)
-        main_layout.setSpacing(0)
-
-        # 1. תפריט צדדי בעיצוב מודרני (Sidebar)
-        self.left_screen = QWidget()
-        self.left_screen.setStyleSheet("""
-            background-color: #1e1b4b;
-            border-right: 1px solid #312e81;
-        """)
-        left_layout = QVBoxLayout(self.left_screen)
-        left_layout.setContentsMargins(20, 30, 20, 20)
-        left_layout.setSpacing(15)
-
-        # כותרת תפריט
-        menu_label = QLabel("Main Menu")
-        menu_label.setStyleSheet("font-size: 24px; color: #ffffff; background: transparent; font-weight: bold;")  
-        menu_label.setAlignment(Qt.AlignLeft | Qt.AlignTop) 
-        left_layout.addWidget(menu_label)
-
-        # קו הפרדה קטן מתחת לכותרת התפריט
-        separator_menu = QFrame()
-        separator_menu.setFrameShape(QFrame.HLine)
-        separator_menu.setStyleSheet("background-color: #312e81; max-height: 1px;")
-        left_layout.addWidget(separator_menu)
-
-        # כפתור Home
-        home_button = QPushButton("  Home")
-        home_button.setIcon(QIcon("home-icon.png"))
-        home_button.setIconSize(QSize(22, 22))
-        home_button.setStyleSheet("""
-            QPushButton {
-                background-color: #3730a3;
-                color: white;
-                font-size: 16px;
-                font-weight: bold;
-                border-radius: 10px;
-                padding: 12px;
-                text-align: left;
-            }
-            QPushButton:hover {
-                background-color: #4338ca;
-            }
-        """)
-        left_layout.addWidget(home_button)
-
-        settings_button = QPushButton("  Settings")
-        settings_button.setIcon(QIcon("control.png"))
-        settings_button.setIconSize(QSize(22, 22))
-        settings_button.setStyleSheet("""
-               QPushButton {
-                  background-color: #3730a3;
-                  color: white;
-                  font-size: 16px;
-                  font-weight: bold;
-                  border-radius: 10px;
-                  padding: 12px;
-                  text-align: left;
-               }
-               QPushButton:hover {
-                  background-color: #4338ca;
-               }
-            """)
-        left_layout.addWidget(settings_button)
-        settings_button.clicked.connect(self.show_settings_window)
-
-        scan_button = QPushButton("  Capture packets")
-        scan_button.setIcon(QIcon("magnifier.png"))
-        scan_button.setIconSize(QSize(22, 22))
-        scan_button.setStyleSheet("""
-                QPushButton {
-                     background-color: #3730a3;
-                     color: white;
-                     font-size: 16px;
-                     font-weight: bold;
-                     border-radius: 10px;
-                     padding: 12px;
-                     text-align: left;
-                  }
-                  QPushButton:hover {
-                     background-color: #4338ca;
-                  }
-                  """)
-        left_layout.addWidget(scan_button)
-
-        history_button = QPushButton("  Saved captures")
-        history_button.setIcon(QIcon("save-instagram.png"))
-        history_button.setIconSize(QSize(22, 22))
-        history_button.setStyleSheet("""
-                  QPushButton {
-                     background-color: #3730a3;
-                     color: white;
-                     font-size: 16px;
-                     font-weight: bold;
-                     border-radius: 10px;
-                     padding: 12px;
-                     text-align: left;
-                  }
-                  QPushButton:hover {
-                     background-color: #4338ca;
-                  }
-               """)
-        left_layout.addWidget(history_button)
-
-        graph_button = QPushButton("  Graphs")
-        graph_button.setIcon(QIcon("chart.png"))
-        graph_button.setIconSize(QSize(22, 22))
-        graph_button.setStyleSheet("""
-                  QPushButton {
-                     background-color: #3730a3;
-                     color: white;
-                     font-size: 16px;
-                     font-weight: bold;
-                     border-radius: 10px;
-                     padding: 12px;
-                     text-align: left;
-                  }
-                  QPushButton:hover {
-                     background-color: #4338ca;
-                  }
-               """)
-        left_layout.addWidget(graph_button)
-
-        Credits_Legal_button = QPushButton("  Credits and Legal")
-        Credits_Legal_button.setIcon(QIcon("copyright.png"))
-        Credits_Legal_button.setIconSize(QSize(22, 22))
-        Credits_Legal_button.setStyleSheet("""
-                  QPushButton {
-                     background-color: #3730a3;
-                     color: white;
-                     font-size: 16px;
-                     font-weight: bold;
-                     border-radius: 10px;
-                     padding: 12px;
-                     text-align: left;
-                  }
-                  QPushButton:hover {
-                     background-color: #4338ca;
-                  }
-               """)
-        left_layout.addWidget(Credits_Legal_button)
-        Credits_Legal_button.clicked.connect(self.show_creditsandlegal_window)
-
-        left_layout.addStretch(6)
-
-        # 2. המסך המרכזי (Dashboard / Content Area)
-        self.right_screen = QWidget()
-        if is_dark:
-            self.right_screen.setStyleSheet("background-color: #090d16;")
-        else:
-            self.right_screen.setStyleSheet("background-color: #f8fafc;")
-
-        right_layout = QVBoxLayout(self.right_screen)
-        right_layout.setContentsMargins(40, 40, 40, 40) 
-        right_layout.setSpacing(20)
-
-        # כותרת ראשית לדשבורד
-        title_label = QLabel("Welcome to PacketLens")
-        if is_dark:
-            title_label.setStyleSheet("color: #f8fafc; font-size: 36px; font-weight: bold; background: transparent;")
-        else:
-            title_label.setStyleSheet("color: #0f172a; font-size: 36px; font-weight: bold; background: transparent;")
-        title_label.setAlignment(Qt.AlignLeft | Qt.AlignTop)
-        right_layout.addWidget(title_label)
-
-        # קריאת נתונים מ- id.txt והצגת תוכן דינמי מקורי
-        try:
-            with open("id.txt", "r", encoding="utf-8") as file:
-                lines = file.readlines()
-                code = lines[0].strip()
-                message = lines[1].strip()
-
-            if code in ["200", "201", "299"]:
-                # הודעת ברכה אישית למשתמש
-                label2 = QLabel(message)
-                if is_dark:
-                    label2.setStyleSheet("color: #cbd5e1; font-size: 22px; font-weight: 600; background: transparent;")
-                else:
-                    label2.setStyleSheet("color: #334155; font-size: 22px; font-weight: 600; background: transparent;")
-                right_layout.addWidget(label2)
-
-                # כרטיס מידע (Card style) אודות המערכת
-                info_card = QFrame()
-                if is_dark:
-                    info_card.setStyleSheet("background-color: #1e1b4b; border-radius: 12px; border: 1px solid #312e81;")
-                else:
-                    info_card.setStyleSheet("background-color: #ffffff; border-radius: 12px; border: 1px solid #e2e8f0;")
-                
-                card_layout = QVBoxLayout(info_card)
-                card_layout.setContentsMargins(25, 25, 25, 25)
-                card_layout.setSpacing(10)
-
-                labelinfo = QLabel("PacketLens is a powerful network analysis tool that allows you to capture, analyze, and visualize network traffic in real-time. With PacketLens, you can gain deep insights into your network's performance, troubleshoot issues, and ensure the security of your data.")
-                if is_dark:
-                    labelinfo.setStyleSheet("color: #94a3b8; font-size: 15px; background: transparent; line-height: 1.4;")
-                else:
-                    labelinfo.setStyleSheet("color: #475569; font-size: 15px; background: transparent; line-height: 1.4;")
-                labelinfo.setWordWrap(True)
-                card_layout.addWidget(labelinfo)
-                
-                right_layout.addWidget(info_card)
-
-                # תצוגת סטטוס התחברות (אורח מול רשום)
                 status_card = QFrame()
                 if is_dark:
                     status_card.setStyleSheet("background-color: #1e1b4b; border-radius: 12px; border: 1px solid #312e81;")
                 else:
                     status_card.setStyleSheet("background-color: #ffffff; border-radius: 12px; border: 1px solid #e2e8f0;")
-                
+
                 status_layout = QVBoxLayout(status_card)
                 status_layout.setContentsMargins(25, 20, 25, 20)
                 status_layout.setSpacing(8)
 
                 if code == "299":
-                    warning_label = QLabel("⚠️ Guest Mode: You are logged in as a guest. Some features may be limited and your data may not be saved. And you will not be able to use the Ai helper.")
+                    warning_label = QLabel(
+                        "⚠️ Guest Mode: You are logged in as a guest. Some features may be limited and your data may not be saved. "
+                        "And you will not be able to use the Ai helper."
+                    )
                     warning_label.setStyleSheet("color: #f59e0b;" if is_dark else "color: #b45309;")
                     warning_label.setStyleSheet(warning_label.styleSheet() + " font-size: 14px; font-weight: bold; background: transparent;")
                     status_layout.addWidget(warning_label)
                 elif code in ["200", "201"]:
-                    warning_label = QLabel("✓ Full Access: You are logged in as a registered user. Enjoy full access to all features and your data will be saved.")
+                    warning_label = QLabel(
+                        "✓ Full Access: You are logged in as a registered user. Enjoy full access to all features and your data will be saved."
+                    )
                     warning_label.setStyleSheet("color: #4ade80;" if is_dark else "color: #15803d;")
                     warning_label.setStyleSheet(warning_label.styleSheet() + " font-size: 14px; font-weight: bold; background: transparent;")
                     status_layout.addWidget(warning_label)
@@ -1076,20 +1159,20 @@ class AppWindow(QMainWindow):
                         background-color: #1d4ed8;
                      }
                   """)
+                cpaturehere_button.clicked.connect(self.show_capture_window)
                 right_layout.addWidget(cpaturehere_button)
 
-                # פרטי מערכת ויוצר בתחתית הדשבורד
                 footer_layout = QHBoxLayout()
                 labelui = QLabel("PacketLens - Network Packet Analyzer")
                 labelui.setStyleSheet("color: #94a3b8; font-size: 13px; background: transparent;")
-                
+
                 labeldev = QLabel("Developed by Shon Algazin")
                 labeldev.setStyleSheet("color: #94a3b8; font-size: 13px; background: transparent; font-weight: bold;")
-                
+
                 footer_layout.addWidget(labelui)
                 footer_layout.addStretch(1)
                 footer_layout.addWidget(labeldev)
-                
+
                 right_layout.addLayout(footer_layout)
 
         except Exception as e:
@@ -1097,7 +1180,6 @@ class AppWindow(QMainWindow):
 
         right_layout.addStretch(1)
 
-        # שילוב שני המסכים לפריסה הראשית
         main_layout.addWidget(self.left_screen, 2)
         main_layout.addWidget(self.right_screen, 9)
 
@@ -1106,11 +1188,19 @@ class AppWindow(QMainWindow):
             self.settings_window = SettingsWindow()
         self.settings_window.show()
         self.hide()
+
     def show_creditsandlegal_window(self):
         if self.creditsandlegal_window is None:
             self.creditsandlegal_window = CreditsAndLegalWindow()
         self.creditsandlegal_window.show()
-        self.hide()   
+        self.hide()
+
+    def show_capture_window(self):
+        if self.capture_window is None:
+            self.capture_window = CapturePacketsWindow()
+        self.capture_window.show()
+        self.hide()
+
 
           
               

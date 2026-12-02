@@ -1,64 +1,128 @@
-import ipaddress # packet to convert to IP address object so can check if it's a global (internet) address
-from scapy.all import sniff, IP, TCP, UDP, ICMP, DNS, Raw # packet sniffing and protocol layers
+from datetime import datetime
+import threading
+from PySide6.QtCore import QObject, Signal
+from scapy.all import sniff, conf, IP, IPv6, TCP, UDP, ICMP, ICMPv6EchoRequest, ICMPv6EchoReply, DNS, Raw
 
 
-def is_internet_ip(addr): # func to check if the IP address is a global (internet) address
+def resolve_iface(iface=None):
+    target = iface or "Wi-Fi 3"
     try:
-        ip_obj = ipaddress.ip_address(addr) # convert the string to an IP address object
-        return ip_obj.is_global # return True if it's a global (internet) address, False otherwise
-    except ValueError: # if the string is not a valid IP address, return False
-        return False
+        for item in conf.ifaces.values():
+            alias = getattr(item, "alias", "") or ""
+            name = getattr(item, "name", "") or ""
+            desc = getattr(item, "description", "") or ""
+            if (
+                target.lower() in alias.lower()
+                or target.lower() in name.lower()
+                or target.lower() in desc.lower()
+            ):
+                return item
+    except Exception:
+        pass
+    if iface:
+        return iface
+    try:
+        if conf.iface:
+            return conf.iface
+    except Exception:
+        pass
+    return None
 
 
-def extract_payload(packet, max_bytes=256): # func to extract the payload from a packet and return it in hex and ASCII format
-    if not packet.haslayer(Raw): # if the packet does not have a Raw layer (payload), return empty strings
+def extract_payload(packet, max_bytes=256):
+    if not packet.haslayer(Raw):
         return "", "(אין תוכן Raw / Payload)"
 
-    raw_bytes = bytes(packet[Raw].load)[:max_bytes] # get the raw bytes of the payload, up to max_bytes (default 256)
-    hex_view = " ".join(f"{b:02x}" for b in raw_bytes) # convert raw bytes to hex format of 2 digits each, separated by spaces
-    ascii_view = "".join(chr(b) if 32 <= b <= 126 else "." for b in raw_bytes) # convert raw bytes to ASCII format, replacing non-printable characters with a dot (.)
-    return hex_view, ascii_view # return both views
+    raw_bytes = bytes(packet[Raw].load)[:max_bytes]
+    hex_view = " ".join(f"{b:02x}" for b in raw_bytes)
+    ascii_view = "".join(chr(b) if 32 <= b <= 126 else "." for b in raw_bytes)
+    return hex_view, ascii_view
 
 
-def analyze_packet(packet): # 
-    if not packet.haslayer(IP):# if the packet does not have an IP layer, return (ignore it)
-        return
+def build_packet_dict(packet):
+    if packet.haslayer(IP):
+        src_ip = packet[IP].src
+        dst_ip = packet[IP].dst
+        fallback_proto = f"IP({packet[IP].proto})"
+    elif packet.haslayer(IPv6):
+        src_ip = packet[IPv6].src
+        dst_ip = packet[IPv6].dst
+        fallback_proto = f"IPv6({packet[IPv6].nh})"
+    else:
+        return None
 
-    src_ip = packet[IP].src # source IP address of the packet
-    dst_ip = packet[IP].dst # destination IP address of the packet
-
-    if not (is_internet_ip(src_ip) or is_internet_ip(dst_ip)): # if neither the source nor destination IP address is a global (internet) address, return (ignore it)
-        return
-
-    if packet.haslayer(TCP): # if the packet has a TCP layer, set the protocol to TCP and get the source and destination ports
-        proto = "TCP" # set the protocol to TCP
-        details = f"{packet[TCP].sport} -> {packet[TCP].dport}" # get the source and destination ports
+    if packet.haslayer(TCP):
+        proto = "TCP"
+        details = f"{packet[TCP].sport} -> {packet[TCP].dport}"
     elif packet.haslayer(UDP):
         proto = "UDP"
         details = f"{packet[UDP].sport} -> {packet[UDP].dport}"
     elif packet.haslayer(ICMP):
         proto = "ICMP"
         details = f"type={packet[ICMP].type}"
+    elif packet.haslayer(ICMPv6EchoRequest) or packet.haslayer(ICMPv6EchoReply):
+        proto = "ICMPv6"
+        details = "Echo"
     else:
-        proto = f"IP({packet[IP].proto})"
+        proto = fallback_proto
         details = ""
 
-    dns_name = "" # initialize the DNS name variable to an empty string
+    dns_name = ""
     if packet.haslayer(DNS) and packet[DNS].qd:
-        qname = packet[DNS].qd.qname # get the DNS query name from the packet
-        dns_name = qname.decode(errors="ignore").rstrip(".") # remove the trailing dot from the DNS query name and decode it to a string, ignoring any errors
+        qname = packet[DNS].qd.qname
+        dns_name = qname.decode(errors="ignore").rstrip(".")
 
-    hex_payload, ascii_payload = extract_payload(packet) # extract the payload from the packet and get it in hex and ASCII format
+    hex_payload, ascii_payload = extract_payload(packet)
 
-    line = f"{src_ip} -> {dst_ip} | {proto} | len={len(packet)}" # create a line of text with the source and destination IP addresses, protocol, and length of the packet
-    if details: # if there are details about the packet (e.g., ports or ICMP type), add them to the line of text
-        line += f" | {details}" 
-    if dns_name: # if there is a DNS name, add it to the line of text
-        line += f" | dns={dns_name}"
-    print(line) # print the line of text to the console
-    if hex_payload: # if there is a hex payload, print it to the console
-        print(f"  HEX  : {hex_payload}")
-        print(f"  ASCII: {ascii_payload}")
+    return {
+        "time": datetime.now().strftime("%H:%M:%S.%f")[:-3],
+        "src_ip": src_ip,
+        "dst_ip": dst_ip,
+        "proto": proto,
+        "length": len(packet),
+        "details": details,
+        "dns_name": dns_name,
+        "hex_payload": hex_payload,
+        "ascii_payload": ascii_payload,
+    }
 
 
-sniff(filter="ip", prn=analyze_packet, store=False) # run the sniff function to capture packets with an IP layer, call the analyze_packet function for each packet, and do not store the packets in memory
+class _SnifferEmitter(QObject):
+    packet_captured = Signal(dict)
+
+
+class PacketSnifferThread:
+    def __init__(self, iface="Wi-Fi 3", parent=None):
+        self.iface = resolve_iface(iface)
+        self._emitter = _SnifferEmitter()
+        self.packet_captured = self._emitter.packet_captured
+        self._running = False
+        self._thread = None
+
+    def _handle_packet(self, packet):
+        if not self._running:
+            return
+        data = build_packet_dict(packet)
+        if data is not None:
+            self._emitter.packet_captured.emit(data)
+
+    def _should_stop(self, _packet):
+        return not self._running
+
+    def _sniff_loop(self):
+        sniff(
+            iface=self.iface,
+            prn=self._handle_packet,
+            stop_filter=self._should_stop,
+            store=False,
+        )
+
+    def start(self):
+        if self._running:
+            return
+        self._running = True
+        self._thread = threading.Thread(target=self._sniff_loop, daemon=True)
+        self._thread.start()
+
+    def stop(self):
+        self._running = False
